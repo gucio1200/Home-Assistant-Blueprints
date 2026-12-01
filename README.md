@@ -34,7 +34,7 @@ You can add this blueprint to your Home Assistant instance by:
 
 ### Required Settings
 
-- **Motion Sensors**: One or more motion sensors that will trigger the lights
+- **Motion Sensors**: one or more sensors that turn the lights on and keep them on while they report presence. Any binary sensor counts while it is on (groups and template helpers without a device class too); a media player counts while it is on, playing, paused or buffering, e.g. a receiver that keeps a lamp lit while it plays; an input boolean while it is on.
 - **Lights**: One or more lights to be controlled by the automation
 - **Wait Time**: Duration to keep lights on after motion stops (default: 120 seconds). Set to **0** to disable automatic turn-off — the automation will only turn lights on; you turn them off manually or with another automation.
 
@@ -47,12 +47,15 @@ You can add this blueprint to your Home Assistant instance by:
 - **Brightness**: Light brightness level (0-255). Leave empty to keep the light's current brightness.
 - **Color**: RGB color selection using visual color picker (only used in RGB mode, default: white [255, 255, 255])
 - **Color Temperature**: Kelvin temperature selection via slider (only used in Temperature mode, default: 4000K, range: 2700-6500K)
-- **Hold Sensors**: sensors that keep the lights on while they report presence but never turn them on, e.g. the hall sensors for a stairs light.
-- **Door Sensors**: door contacts that turn the lights on as soon as the door opens, whether someone is arriving or leaving, ahead of the motion sensors and regardless of the blocking entity (the condition entity and sun checks still apply). They do not keep the lights on; once nobody is detected, the lights go off after the wait time.
+- **Hold Sensors**: sensors that keep the lights on while they report presence but never turn them on, e.g. the hall sensors for a stairs light. Same entity types as the motion sensors.
+- **Activation Entities** (formerly Door Sensors): entities that turn the lights on the moment they change to the **Activation State**, ahead of the motion sensors and regardless of the blocking entity (the condition entity and the light level still apply): door contacts opening (state `on`), whether someone is arriving or leaving, or e.g. a TV switch turning off (state `off`). They do not keep the lights on.
+- **Activation State** (default: `on`): the state the activation entities change to.
+- **Activation Hold Time** (default: 0): seconds the lights stay on after an activation even when nobody is detected, also when the lights were already on, e.g. 120 to light the room for a while after the TV is switched off. An activation while the lights are kept off by Relight Mode turns them on again.
+- **Turn Off Lights Left On** (default: off): also turn the lights off, after the Wait Time, when they are on while no sensor reports presence, even if the automation did not turn them on. Catches lamps that come back on after a power cut; it also turns off a lamp switched on by hand while no sensor sees anyone. Lamps switched on by another automation are left alone, and so is everything while the blocking entity blocks (unless the blocking entity is one of the lights).
 
 ### Conditional Controls
 
-- **Condition Entity**: Optional entity whose state will be checked before activating lights
+- **Condition Entity**: optional entity whose state is checked before the lights turn on. Turning them off, and the countdown after a restart or reload, are not gated by it.
 - **Allowed States**: Comma-separated list of states for the condition entity
 - **Light Level Threshold** (default: 0 = off, in lx): lights turn on only while the room is darker than this, and they also turn on when the room gets this dark while a motion sensor reports presence (someone sitting in the room at dusk). The room level is the average of the **Illuminance Sensors** or, when none are given, of the device illuminance sensors (entity ID containing `illuminance` or `lux`) in the automation's area, or in the lights' areas when the automation has no area, so a new sensor in the room is picked up on its own. Readings older than 24 hours are skipped, and without any reading the light level does not block. Lights that are already on are taken over regardless of the level. Within a minute after the lights went off the room still counts as dark for motion (sensors lag behind the lamp), and the dark trigger waits that minute, so switching a light off by hand does not bring it straight back.
 - **Illuminance Sensors** (optional): sensors to average instead of the automatic ones.
@@ -61,7 +64,7 @@ You can add this blueprint to your Home Assistant instance by:
 - **Blocking Entity**: Entity that can prevent the automation from running
 - **Blocking States**: States of the blocking entity that will prevent activation
 - **Blocking Minimum Duration** (default: 0): the blocking entity only blocks once it has been in a blocking state for this many seconds. Use a few seconds when two automations share a sensor and block each other's lights, so a light that the same motion switched on a moment earlier does not block this one.
-- **Resume When Unblocked** (default: off): when the blocking entity leaves its blocking states while a sensor still reports presence, the lights turn on at once instead of at the next motion (not within a minute after the lights went off, and only while the room is darker than the Light Level Threshold). A light switched off while the blocking entity is blocking ends the run instead of waiting for the room to clear, so the automation is ready the moment the block is lifted.
+- **Resume When Allowed** (default: off): when the blocking entity leaves its blocking states, or the condition entity changes to an allowed state, while a motion sensor still reports presence, the lights turn on at once instead of at the next motion (not within a minute after they went off, and the light level still applies). Example: an outdoor light with `binary_sensor` night as the condition entity turns on when it gets dark while someone is outside. A light switched off while the blocking entity is blocking ends the run, so the automation does not wait for the room to clear first.
 - **Relight Mode** (default: Immediately): what happens when a light is turned off (manually or by another automation) while any sensor still reports presence:
   - **Immediately** – turn it back on right away.
   - **After room clears** – keep it off until every sensor has been clear once, then react to motion normally. Good for stairs, "all off" buttons or TV scenes.
@@ -70,13 +73,14 @@ You can add this blueprint to your Home Assistant instance by:
 
 ## How It Works
 
-1. When motion is detected, a door sensor opens, or the room gets darker than the Light Level Threshold while someone is present, the blueprint checks all configured conditions (entity states, sun position, light level, blocking entities; door openings skip the blocking entity)
+1. When motion is detected, an activation entity changes to its Activation State (e.g. a door opens), or the room gets darker than the Light Level Threshold while someone is present, the blueprint checks all configured conditions (entity states, sun position, light level, blocking entities; activations skip the blocking entity)
 2. If conditions are met, lights turn on based on the selected mode:
    - **Turn On mode**: Lights turn on with optional brightness setting
    - **RGB mode**: Lights turn on with selected color and brightness
    - **Temperature mode**: Lights turn on with selected color temperature and brightness
 3. When **all** motion and hold sensors report no motion, if **Wait Time** is greater than 0, the blueprint waits for the configured time period, then turns the lights off. Any sensor detecting motion during that period restarts the countdown, even while a blocking entity prevents a new run.
-4. Reloading automations (editing any automation, re-importing the blueprint) or restarting Home Assistant cancels a running countdown. The blueprint listens for Home Assistant start and `automation_reloaded` and restarts the countdown for lights that are still on, without turning anything on and without checking the blocking entity; the condition entity and sun checks still apply. Right after a Home Assistant start, lights from integrations that publish their state late (e.g. Zigbee lights before Zigbee2MQTT republishes them) are still `unknown`/`unavailable`; the blueprint waits up to 3 minutes for their real state and then restarts the countdown only if something is actually on. Motion ends that wait early and is handled like a normal motion trigger (with `mode: single` the motion trigger itself would be dropped while the resume run is waiting). If **Wait Time** is 0, the turn-off sequence is skipped and lights stay on until turned off by another automation or manually.
+4. Reloading an automation (editing it, re-importing the blueprint) or restarting Home Assistant cancels a running countdown. The blueprint listens for Home Assistant start and `automation_reloaded` and, for the automations that were actually reloaded, restarts the countdown for lights that are still on, without turning anything on and without checking the blocking entity, the condition entity or the sun position. Right after a Home Assistant start, lights from integrations that publish their state late (e.g. Zigbee lights before Zigbee2MQTT republishes them) are still `unknown`/`unavailable`; the blueprint waits up to 3 minutes for their real state and then restarts the countdown only if something is actually on. Motion ends that wait early and is handled like a normal motion trigger (with `mode: single` the motion trigger itself would be dropped while the resume run is waiting). If **Wait Time** is 0, the turn-off sequence is skipped and lights stay on until turned off by another automation or manually.
+5. The lights count as switched off only when none of the targets is on. One lamp switched off by hand, or one that did not come on, does not stop the countdown for the others, and Relight Mode applies only when every target is off. Service calls use `continue_on_error`; when no light comes on within 15 seconds the run ends and the next motion tries again. A turn-off is checked after 10 seconds (plus the transition) and sent once more to the lights that stayed on since then; motion within that time turns the lights back on.
 
 ## Advanced Functionality
 

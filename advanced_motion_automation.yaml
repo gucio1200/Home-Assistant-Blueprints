@@ -10,20 +10,29 @@ blueprint:
     until the room has been empty once, or leave it off.
 
     Hold Sensors keep the lights on while they report presence but never turn them on.
-    Door Sensors turn the lights on the moment a door opens, whether someone is arriving or
-    leaving, before any motion sensor reacts and regardless of the blocking entity.
-    Blocking Minimum Duration makes the
-    blocking entity count only once it has been in a blocking state for that long, so a
-    light that the same motion switched on a moment earlier does not block this one.
+    Activation Entities turn the lights on the moment they change to the Activation State
+    (a door opening, a TV switching off), before any motion sensor reacts and regardless of
+    the blocking entity; the Activation Hold Time keeps the lights on for a while after
+    that. Blocking Minimum Duration makes the blocking entity count only once it has been
+    in a blocking state for that long, so a light that the same motion switched on a moment
+    earlier does not block this one.
+
+    The lights count as switched off only when none of them is on, so one lamp switched off
+    by hand or one that did not come on does not stop the countdown for the others. A
+    command that fails does not stop the automation; when no light comes on within 15
+    seconds the run ends and the next motion tries again. A turn-off is checked after 10
+    seconds (plus the transition) and sent once more to the lights that stayed on. Turn Off
+    Lights Left On also switches off lights that are on while nobody is detected, e.g. after
+    a power cut.
 
     Light Level Threshold: the lights turn on only while the room is darker than the
     threshold, and they also turn on when the room gets that dark while someone is
     present. The room level is the average of the illuminance sensors in the automation's
     area (in the lights' areas when the automation has no area), or of the sensors given.
 
-    After a Home Assistant start or an automation reload (which cancels a pending
-    turn-off), lights that are still on get the turn-off countdown again, subject to the
-    condition entity and sun checks. Lights whose state is not known yet at HA start
+    After a Home Assistant start, or a reload of this automation (which cancels a pending
+    turn-off), lights that are still on get the turn-off countdown again, also outside the
+    condition entity and sun window. Lights whose state is not known yet at HA start
     (Zigbee lights before Zigbee2MQTT republishes them) are waited for, up to 3 minutes;
     motion during that wait is handled like a normal motion trigger.
 
@@ -43,13 +52,17 @@ blueprint:
       input:
         motion_sensors:
           name: Motion and Occupancy Sensors
-          description: Select one or more motion or occupancy sensors.
+          description: >
+            Sensors that turn the lights on and keep them on while they report presence. Any
+            binary sensor counts while it is on, groups and template helpers without a device
+            class too. A media player counts while it is on, playing, paused or buffering, e.g.
+            a receiver that keeps a lamp lit while it plays; an input boolean while it is on.
           selector:
             entity:
-              domain: binary_sensor
-              device_class:
-                - motion
-                - occupancy
+              domain:
+                - binary_sensor
+                - media_player
+                - input_boolean
               multiple: true
         hold_sensors:
           name: Hold Sensors (Optional)
@@ -60,29 +73,43 @@ blueprint:
           default: []
           selector:
             entity:
-              domain: binary_sensor
-              device_class:
-                - motion
-                - occupancy
-                - presence
+              domain:
+                - binary_sensor
+                - media_player
+                - input_boolean
               multiple: true
         door_sensors:
-          name: Door Sensors (Optional)
+          name: Activation Entities (Optional)
           description: >
-            Door contacts that turn the lights on the moment they open, whether someone is
-            arriving or leaving, ahead of the motion sensors and regardless of the blocking
-            entity. They do not keep the lights on: once nobody is detected, the lights go off
-            after the wait time.
+            Entities that turn the lights on the moment they change to the Activation State,
+            ahead of the motion sensors and regardless of the blocking entity: door contacts
+            opening (state on), whether someone is arriving or leaving, or e.g. a TV switch
+            turning off (state off). They do not keep the lights on: once nobody is detected,
+            the lights go off after the Activation Hold Time and the Wait Time.
           default: []
           selector:
             entity:
-              domain: binary_sensor
-              device_class:
-                - door
-                - garage_door
-                - opening
-                - window
               multiple: true
+        activation_state:
+          name: Activation State
+          description: The state the activation entities change to. Default on, a door opening.
+          default: "on"
+          selector:
+            text:
+        activation_hold:
+          name: Activation Hold Time
+          description: >
+            Seconds the lights stay on after an activation even when nobody is detected, also
+            when the lights were already on, e.g. 120 to light the room for a while after the TV
+            is switched off. 0 = only the Wait Time applies.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 3600
+              step: 1
+              mode: box
+              unit_of_measurement: seconds
     lights:
       name: Lights
       icon: mdi:lightbulb-group
@@ -105,6 +132,17 @@ blueprint:
               min: 0
               max: 3600
               unit_of_measurement: seconds
+        turn_off_unattended:
+          name: Turn Off Lights Left On (Optional)
+          description: >
+            Also turn the lights off, after the Wait Time, when they are on while no sensor
+            reports presence, even if this automation did not turn them on. Catches lamps that
+            come back on after a power cut. It also turns off a lamp switched on by hand while
+            no sensor sees anyone. Lamps switched on by another automation are left alone, and
+            so is everything while the blocking entity blocks (unless it is one of the lights).
+          default: false
+          selector:
+            boolean:
         set_Control:
           name: Mode
           description: Select between a simple Turn On, RGB, or Color Temperature to operate the light(s)
@@ -159,7 +197,10 @@ blueprint:
       input:
         condition_entity:
           name: Condition Entity (Optional)
-          description: Select an entity to check its state (optional). If no entity is defined, this condition is not evaluated.
+          description: >
+            Select an entity to check its state (optional). If no entity is defined, this
+            condition is not evaluated. It gates turning the lights on; turning them off and
+            the turn-off countdown after a restart are not gated.
           default:
           selector:
             entity:
@@ -276,12 +317,14 @@ blueprint:
               mode: slider
               unit_of_measurement: seconds
         resume_on_unblock:
-          name: Resume When Unblocked
+          name: Resume When Allowed
           description: >
-            When the blocking entity leaves its blocking states while a sensor still reports
-            presence, turn the lights on at once instead of waiting for the next motion. A light
-            switched off while the blocking entity is blocking then ends the run, so the
-            automation does not wait for the room to clear first.
+            When the blocking entity leaves its blocking states, or the condition entity changes
+            to an allowed state, while a motion sensor still reports presence, turn the lights on
+            at once instead of waiting for the next motion, e.g. an outdoor light when it gets
+            dark while someone is outside. A light switched off while the blocking entity is
+            blocking then ends the run, so the automation does not wait for the room to clear
+            first.
           default: false
           selector:
             boolean:
@@ -314,16 +357,32 @@ trigger_variables:
   blocking_entity: !input blocking_entity
   blocking_states: !input blocking_states
   resume_on_unblock: !input resume_on_unblock
+  condition_entity: !input condition_entity
+  condition_states: !input condition_states
+  hold_sensors: !input hold_sensors
+  turn_off_unattended: !input turn_off_unattended
+  presence_states:
+    - "on"
+    - playing
+    - paused
+    - buffering
 
 trigger:
   - platform: state
     entity_id: !input motion_sensors
-    to: "on"
+    not_from: &active
+      - "on"
+      - playing
+      - paused
+      - buffering
+    to: *active
     id: motion
   - platform: state
     entity_id: !input door_sensors
-    from: "off"
-    to: "on"
+    not_from:
+      - unavailable
+      - unknown
+    to: !input activation_state
     id: door
   - platform: homeassistant
     event: start
@@ -353,7 +412,8 @@ trigger:
       {% if targets_as_list is defined %}
         {{ found | unique | list }}
       {% else %}
-        {{ found | select('is_state', 'off') | list | count > 0 }}
+        {{ found | select('is_state', 'on') | list | count == 0
+           and found | select('is_state', 'off') | list | count > 0 }}
       {% endif %}
   - platform: template
     id: dark
@@ -393,7 +453,7 @@ trigger:
       {% else %}
         {{ illuminance_threshold | float(0) > 0 and lux is not none
            and lux < illuminance_threshold | float(0)
-           and motion_sensors | select('is_state', 'on') | list | count > 0 }}
+           and motion_sensors | select('is_state', presence_states) | list | count > 0 }}
       {% endif %}
   - platform: template
     id: unblock
@@ -402,6 +462,41 @@ trigger:
       {% set blocked = (blocking_states or '').split(',') | map('trim') | list %}
       {{ resume_on_unblock | default(false) and b is not none
          and b.state not in blocked + ['unavailable', 'unknown'] }}
+  - platform: template
+    id: unblock
+    value_template: >
+      {% set allowed = (condition_states or '').split(',') | map('trim') | list %}
+      {{ resume_on_unblock | default(false) and condition_entity not in [none, '']
+         and states(condition_entity) in allowed }}
+  - platform: template
+    id: resume
+    value_template: >
+      {% if turn_off_unattended | default(false) %}
+        {% set t = entity_target if entity_target is mapping else {} %}
+        {% set explicit = t.get('entity_id', []) %}
+        {% set explicit = [explicit] if explicit is string else (explicit or []) %}
+        {% set ns = namespace(e=[]) %}
+        {% for key in ['area_id', 'device_id', 'label_id', 'floor_id'] %}
+          {% set v = t.get(key, []) %}
+          {% for item in ([v] if v is string else (v or [])) %}
+            {% if key == 'area_id' %}{% set ns.e = ns.e + area_entities(item) %}
+            {% elif key == 'device_id' %}{% set ns.e = ns.e + device_entities(item) %}
+            {% elif key == 'label_id' %}{% set ns.e = ns.e + label_entities(item) %}
+            {% else %}{% for a in floor_areas(item) %}{% set ns.e = ns.e + area_entities(a) %}{% endfor %}
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+        {% set found = explicit | select('search', '^(light|switch)[.]') | list
+           + ns.e | select('search', '^light[.]') | reject('is_hidden_entity') | list %}
+        {% set hold = [hold_sensors] if hold_sensors is string else (hold_sensors or []) %}
+        {% set b = states[blocking_entity] if blocking_entity else none %}
+        {% set blocked = (blocking_states or '').split(',') | map('trim') | list %}
+        {{ expand(found) | selectattr('state', 'eq', 'on') | selectattr('context.parent_id', 'none') | list | count > 0
+           and (motion_sensors + hold) | select('is_state', presence_states) | list | count == 0
+           and (b is none or b.state not in blocked or blocking_entity in found) }}
+      {% else %}
+        {{ false }}
+      {% endif %}
 
 variables:
   motion_sensors: !input motion_sensors
@@ -427,6 +522,9 @@ variables:
   blocking_states_list: "{{ (blocking_states or '').split(',') | map('trim') | list }}"
   blocking_min_duration: !input blocking_min_duration
   resume_on_unblock: !input resume_on_unblock
+  activation_hold: !input activation_hold
+  activation_entities: !input door_sensors
+  activation_state: !input activation_state
   entity_target: !input entity_target
   targets_as_list: true
   target_entities: *targets
@@ -467,7 +565,7 @@ condition:
           - condition: template
             value_template: >
               {{ relight_effective != 'never'
-                 and motion_sensors | select('is_state', 'on') | list | count > 0 }}
+                 and motion_sensors | select('is_state', presence_states) | list | count > 0 }}
       - condition: or
         conditions:
           - condition: not
@@ -476,7 +574,7 @@ condition:
                 id: unblock
           - condition: template
             value_template: >
-              {{ motion_sensors | select('is_state', 'on') | list | count > 0
+              {{ motion_sensors | select('is_state', presence_states) | list | count > 0
                  and not lights_just_off }}
       - condition: or
         conditions:
@@ -488,6 +586,12 @@ condition:
           # (it arrives 2-3 min later); the action waits for it before deciding.
           - condition: template
             value_template: "{{ target_entities | select('is_state', ['on', 'unknown', 'unavailable']) | list | count > 0 }}"
+      - condition: template
+        value_template: >
+          {{ trigger.platform != 'event' or this is not defined or this is none
+             or (now() - as_datetime(this.last_changed)).total_seconds() < 30 }}
+      - condition: template
+        value_template: "{{ trigger.id != 'door' or trigger.from_state is not none }}"
       - condition: or
         conditions:
           - condition: trigger
@@ -501,99 +605,104 @@ condition:
                  or (now() - b.last_changed).total_seconds() < blocking_min_duration | float(0) }}
       - condition: or
         conditions:
+          - condition: trigger
+            id: resume
           - condition: template
-            value_template: "{{ condition_entity == None or condition_entity == '' }}"
-          - condition: template
-            value_template: >
-              {% set states_list = condition_states.split(',') | map('trim') | list %}
-              {{ condition_entity != None and condition_entity != '' and states_list | length > 0 and states(condition_entity) in states_list }}
+            value_template: &condition_ok >
+              {% set allowed = (condition_states or '').split(',') | map('trim') | list %}
+              {{ condition_entity in [none, ''] or states(condition_entity) in allowed }}
       - condition: or
         conditions:
-          - condition: template
-            value_template: "{{ (sun_condition | default('none')) == 'none' }}"
-          # Day with shared Sun Offset only (native sun condition — existing deployments)
-          - condition: and
+          - condition: trigger
+            id: resume
+          - &sun_ok
+            condition: or
             conditions:
               - condition: template
-                value_template: "{{ (sun_condition | default('none')) == 'day' and (use_shared_sun_offset | bool) }}"
-              - condition: sun
-                after: sunrise
-                after_offset: !input sun_offset
-                before: sunset
-                before_offset: !input sun_offset
-          # Night with shared Sun Offset only (native sun condition — existing deployments)
-          - condition: and
-            conditions:
-              - condition: template
-                value_template: "{{ (sun_condition | default('none')) == 'night' and (use_shared_sun_offset | bool) }}"
-              - condition: or
+                value_template: "{{ (sun_condition | default('none')) == 'none' }}"
+              # Day with shared Sun Offset only (native sun condition — existing deployments)
+              - condition: and
                 conditions:
+                  - condition: template
+                    value_template: "{{ (sun_condition | default('none')) == 'day' and (use_shared_sun_offset | bool) }}"
                   - condition: sun
-                    after: sunset
+                    after: sunrise
                     after_offset: !input sun_offset
-                  - condition: sun
-                    before: sunrise
+                    before: sunset
                     before_offset: !input sun_offset
-          # Day with separate sunrise/sunset offsets (template — avoids invalid empty !input offsets)
-          - condition: template
-            value_template: >
-              {% set mode = sun_condition | default('none') %}
-              {% if mode != 'day' or (use_shared_sun_offset | bool) %}
-                {{ false }}
-              {% else %}
-                {% set shared = sun_offset | default('00:00', true) | string | trim %}
-                {% set rise_raw = sunrise_offset | default('', true) | string | trim %}
-                {% set set_raw = sunset_offset | default('', true) | string | trim %}
-                {% set rise_o = rise_raw if rise_raw not in ['', 'None', 'none'] else shared %}
-                {% set set_o = set_raw if set_raw not in ['', 'None', 'none'] else shared %}
-                {% if rise_o in ['', 'None', 'none'] %}{% set rise_o = '00:00' %}{% endif %}
-                {% if set_o in ['', 'None', 'none'] %}{% set set_o = '00:00' %}{% endif %}
-                {% set rise_neg = rise_o.startswith('-') %}
-                {% set set_neg = set_o.startswith('-') %}
-                {% set rise_body = rise_o.lstrip('-') %}
-                {% set set_body = set_o.lstrip('-') %}
-                {% if rise_body.split(':') | length == 2 %}{% set rise_body = rise_body ~ ':00' %}{% endif %}
-                {% if set_body.split(':') | length == 2 %}{% set set_body = set_body ~ ':00' %}{% endif %}
-                {% set rise_td = as_timedelta(rise_body) %}
-                {% set set_td = as_timedelta(set_body) %}
-                {% if rise_neg %}{% set rise_td = -rise_td %}{% endif %}
-                {% if set_neg %}{% set set_td = -set_td %}{% endif %}
-                {% set next_rise = state_attr('sun.sun', 'next_rising') | as_datetime | as_local %}
-                {% set next_set = state_attr('sun.sun', 'next_setting') | as_datetime | as_local %}
-                {% set today_rise = next_rise if next_rise.date() == now().date() else next_rise - timedelta(days=1) %}
-                {% set today_set = next_set if next_set.date() == now().date() else next_set - timedelta(days=1) %}
-                {{ now() >= today_rise + rise_td and now() < today_set + set_td }}
-              {% endif %}
-          # Night with separate sunrise/sunset offsets
-          - condition: template
-            value_template: >
-              {% set mode = sun_condition | default('none') %}
-              {% if mode != 'night' or (use_shared_sun_offset | bool) %}
-                {{ false }}
-              {% else %}
-                {% set shared = sun_offset | default('00:00', true) | string | trim %}
-                {% set rise_raw = sunrise_offset | default('', true) | string | trim %}
-                {% set set_raw = sunset_offset | default('', true) | string | trim %}
-                {% set rise_o = rise_raw if rise_raw not in ['', 'None', 'none'] else shared %}
-                {% set set_o = set_raw if set_raw not in ['', 'None', 'none'] else shared %}
-                {% if rise_o in ['', 'None', 'none'] %}{% set rise_o = '00:00' %}{% endif %}
-                {% if set_o in ['', 'None', 'none'] %}{% set set_o = '00:00' %}{% endif %}
-                {% set rise_neg = rise_o.startswith('-') %}
-                {% set set_neg = set_o.startswith('-') %}
-                {% set rise_body = rise_o.lstrip('-') %}
-                {% set set_body = set_o.lstrip('-') %}
-                {% if rise_body.split(':') | length == 2 %}{% set rise_body = rise_body ~ ':00' %}{% endif %}
-                {% if set_body.split(':') | length == 2 %}{% set set_body = set_body ~ ':00' %}{% endif %}
-                {% set rise_td = as_timedelta(rise_body) %}
-                {% set set_td = as_timedelta(set_body) %}
-                {% if rise_neg %}{% set rise_td = -rise_td %}{% endif %}
-                {% if set_neg %}{% set set_td = -set_td %}{% endif %}
-                {% set next_rise = state_attr('sun.sun', 'next_rising') | as_datetime | as_local %}
-                {% set next_set = state_attr('sun.sun', 'next_setting') | as_datetime | as_local %}
-                {% set today_rise = next_rise if next_rise.date() == now().date() else next_rise - timedelta(days=1) %}
-                {% set today_set = next_set if next_set.date() == now().date() else next_set - timedelta(days=1) %}
-                {{ now() >= today_set + set_td or now() < today_rise + rise_td }}
-              {% endif %}
+              # Night with shared Sun Offset only (native sun condition — existing deployments)
+              - condition: and
+                conditions:
+                  - condition: template
+                    value_template: "{{ (sun_condition | default('none')) == 'night' and (use_shared_sun_offset | bool) }}"
+                  - condition: or
+                    conditions:
+                      - condition: sun
+                        after: sunset
+                        after_offset: !input sun_offset
+                      - condition: sun
+                        before: sunrise
+                        before_offset: !input sun_offset
+              # Day with separate sunrise/sunset offsets (template — avoids invalid empty !input offsets)
+              - condition: template
+                value_template: >
+                  {% set mode = sun_condition | default('none') %}
+                  {% if mode != 'day' or (use_shared_sun_offset | bool) %}
+                    {{ false }}
+                  {% else %}
+                    {% set shared = sun_offset | default('00:00', true) | string | trim %}
+                    {% set rise_raw = sunrise_offset | default('', true) | string | trim %}
+                    {% set set_raw = sunset_offset | default('', true) | string | trim %}
+                    {% set rise_o = rise_raw if rise_raw not in ['', 'None', 'none'] else shared %}
+                    {% set set_o = set_raw if set_raw not in ['', 'None', 'none'] else shared %}
+                    {% if rise_o in ['', 'None', 'none'] %}{% set rise_o = '00:00' %}{% endif %}
+                    {% if set_o in ['', 'None', 'none'] %}{% set set_o = '00:00' %}{% endif %}
+                    {% set rise_neg = rise_o.startswith('-') %}
+                    {% set set_neg = set_o.startswith('-') %}
+                    {% set rise_body = rise_o.lstrip('-') %}
+                    {% set set_body = set_o.lstrip('-') %}
+                    {% if rise_body.split(':') | length == 2 %}{% set rise_body = rise_body ~ ':00' %}{% endif %}
+                    {% if set_body.split(':') | length == 2 %}{% set set_body = set_body ~ ':00' %}{% endif %}
+                    {% set rise_td = as_timedelta(rise_body) %}
+                    {% set set_td = as_timedelta(set_body) %}
+                    {% if rise_neg %}{% set rise_td = -rise_td %}{% endif %}
+                    {% if set_neg %}{% set set_td = -set_td %}{% endif %}
+                    {% set next_rise = state_attr('sun.sun', 'next_rising') | as_datetime | as_local %}
+                    {% set next_set = state_attr('sun.sun', 'next_setting') | as_datetime | as_local %}
+                    {% set today_rise = next_rise if next_rise.date() == now().date() else next_rise - timedelta(days=1) %}
+                    {% set today_set = next_set if next_set.date() == now().date() else next_set - timedelta(days=1) %}
+                    {{ now() >= today_rise + rise_td and now() < today_set + set_td }}
+                  {% endif %}
+              # Night with separate sunrise/sunset offsets
+              - condition: template
+                value_template: >
+                  {% set mode = sun_condition | default('none') %}
+                  {% if mode != 'night' or (use_shared_sun_offset | bool) %}
+                    {{ false }}
+                  {% else %}
+                    {% set shared = sun_offset | default('00:00', true) | string | trim %}
+                    {% set rise_raw = sunrise_offset | default('', true) | string | trim %}
+                    {% set set_raw = sunset_offset | default('', true) | string | trim %}
+                    {% set rise_o = rise_raw if rise_raw not in ['', 'None', 'none'] else shared %}
+                    {% set set_o = set_raw if set_raw not in ['', 'None', 'none'] else shared %}
+                    {% if rise_o in ['', 'None', 'none'] %}{% set rise_o = '00:00' %}{% endif %}
+                    {% if set_o in ['', 'None', 'none'] %}{% set set_o = '00:00' %}{% endif %}
+                    {% set rise_neg = rise_o.startswith('-') %}
+                    {% set set_neg = set_o.startswith('-') %}
+                    {% set rise_body = rise_o.lstrip('-') %}
+                    {% set set_body = set_o.lstrip('-') %}
+                    {% if rise_body.split(':') | length == 2 %}{% set rise_body = rise_body ~ ':00' %}{% endif %}
+                    {% if set_body.split(':') | length == 2 %}{% set set_body = set_body ~ ':00' %}{% endif %}
+                    {% set rise_td = as_timedelta(rise_body) %}
+                    {% set set_td = as_timedelta(set_body) %}
+                    {% if rise_neg %}{% set rise_td = -rise_td %}{% endif %}
+                    {% if set_neg %}{% set set_td = -set_td %}{% endif %}
+                    {% set next_rise = state_attr('sun.sun', 'next_rising') | as_datetime | as_local %}
+                    {% set next_set = state_attr('sun.sun', 'next_setting') | as_datetime | as_local %}
+                    {% set today_rise = next_rise if next_rise.date() == now().date() else next_rise - timedelta(days=1) %}
+                    {% set today_set = next_set if next_set.date() == now().date() else next_set - timedelta(days=1) %}
+                    {{ now() >= today_set + set_td or now() < today_rise + rise_td }}
+                  {% endif %}
       - condition: or
         conditions:
           - condition: trigger
@@ -619,16 +728,20 @@ action:
       - condition: trigger
         id: resume
     then:
-      - wait_template: >
-          {{ target_entities | select('is_state', ['unknown', 'unavailable']) | list | count == 0
-             or motion_sensors | select('is_state', 'on') | list | count > 0 }}
-        timeout: 180
-        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ trigger.platform == 'homeassistant' }}"
+        then:
+          - wait_template: >
+              {{ (target_entities + presence_sensors) | select('is_state', ['unknown', 'unavailable']) | list | count == 0
+                 or motion_sensors | select('is_state', presence_states) | list | count > 0 }}
+            timeout: 180
+            continue_on_timeout: true
       - if:
           - condition: template
             value_template: >
               {{ target_entities | select('is_state', 'on') | list | count == 0
-                 and motion_sensors | select('is_state', 'on') | list | count == 0 }}
+                 and motion_sensors | select('is_state', presence_states) | list | count == 0 }}
         then:
           - stop: Nothing is on after the restart
   - choose:
@@ -641,13 +754,55 @@ action:
           - &hold_off
             sequence:
               - wait_template: >
-                  {{ presence_sensors | select('is_state', 'on') | list | count == 0
-                     or target_entities | select('is_state', 'off') | list | count == 0 }}
-              - if:
-                  - condition: template
-                    value_template: "{{ target_entities | select('is_state', 'off') | list | count > 0 }}"
-                then:
-                  - stop: Room cleared while the lights were kept off
+                  {{ presence_sensors | select('is_state', presence_states) | list | count == 0
+                     or target_entities | select('is_state', 'on') | list | count > 0
+                     or expand(activation_entities) | selectattr('state', 'eq', activation_state)
+                        | selectattr('last_changed', 'gt', now() - timedelta(seconds=5)) | list | count > 0 }}
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: >
+                          {{ target_entities | select('is_state', 'on') | list | count == 0
+                             and expand(activation_entities) | selectattr('state', 'eq', activation_state)
+                                | selectattr('last_changed', 'gt', now() - timedelta(seconds=5)) | list | count > 0 }}
+                      - condition: template
+                        value_template: *condition_ok
+                      - *sun_ok
+                    sequence:
+                      - &turn_on
+                        sequence:
+                          - if:
+                              - condition: template
+                                value_template: "{{ light_entities | count > 0 }}"
+                            then:
+                              - service: light.turn_on
+                                target:
+                                  entity_id: "{{ light_entities }}"
+                                data: "{{ light_data }}"
+                                continue_on_error: true
+                          - if:
+                              - condition: template
+                                value_template: "{{ switch_entities | count > 0 }}"
+                            then:
+                              - service: switch.turn_on
+                                target:
+                                  entity_id: "{{ switch_entities }}"
+                                continue_on_error: true
+                          - wait_template: "{{ target_entities | select('is_state', 'on') | list | count > 0 }}"
+                            timeout: 15
+                            continue_on_timeout: true
+                          - if:
+                              - condition: template
+                                value_template: "{{ target_entities | select('is_state', 'on') | list | count == 0 }}"
+                            then:
+                              - stop: The lights did not come on, the next motion tries again
+                  - conditions:
+                      - condition: template
+                        value_template: >
+                          {{ target_entities | select('is_state', 'on') | list | count == 0
+                             and target_entities | select('is_state', 'off') | list | count > 0 }}
+                    sequence:
+                      - stop: Room cleared while the lights were kept off
       - conditions:
           - condition: or
             conditions:
@@ -663,33 +818,17 @@ action:
                     id: resume
                   - condition: template
                     value_template: >
-                      {{ motion_sensors | select('is_state', 'on') | list | count > 0
+                      {{ motion_sensors | select('is_state', presence_states) | list | count > 0
                          and target_entities | select('is_state', 'on') | list | count == 0 }}
                   - condition: template
                     value_template: *not_blocked
                   - condition: template
                     value_template: *light_ok
+                  - condition: template
+                    value_template: *condition_ok
+                  - *sun_ok
         sequence:
-          - &turn_on
-            sequence:
-              - if:
-                  - condition: template
-                    value_template: "{{ light_entities | count > 0 }}"
-                then:
-                  - service: light.turn_on
-                    target:
-                      entity_id: "{{ light_entities }}"
-                    data: "{{ light_data }}"
-              - if:
-                  - condition: template
-                    value_template: "{{ switch_entities | count > 0 }}"
-                then:
-                  - service: switch.turn_on
-                    target:
-                      entity_id: "{{ switch_entities }}"
-              - wait_template: "{{ target_entities | select('is_state', 'off') | list | count == 0 }}"
-                timeout: 5
-                continue_on_timeout: true
+          - *turn_on
   - if:
       - condition: template
         value_template: "{{ (no_motion_wait | int(0)) > 0 }}"
@@ -699,13 +838,15 @@ action:
             - "{{ true }}"
           sequence:
             - wait_template: >
-                {{ presence_sensors | select('is_state', 'on') | list | count == 0
-                   or target_entities | select('is_state', 'off') | list | count > 0 }}
+                {{ presence_sensors | select('is_state', presence_states) | list | count == 0
+                   or (target_entities | select('is_state', 'on') | list | count == 0
+                       and target_entities | select('is_state', 'off') | list | count > 0) }}
             - if:
                 - condition: template
                   value_template: >
-                    {{ target_entities | select('is_state', 'off') | list | count > 0
-                       and presence_sensors | select('is_state', 'on') | list | count > 0 }}
+                    {{ target_entities | select('is_state', 'on') | list | count == 0
+                       and target_entities | select('is_state', 'off') | list | count > 0
+                       and presence_sensors | select('is_state', presence_states) | list | count > 0 }}
               then:
                 - if:
                     - condition: template
@@ -725,6 +866,9 @@ action:
                           value_template: "{{ relight_effective == 'immediate' }}"
                         - condition: template
                           value_template: *not_blocked
+                        - condition: template
+                          value_template: *condition_ok
+                        - *sun_ok
                       sequence:
                         - *turn_on
                     - conditions:
@@ -736,14 +880,22 @@ action:
                     - stop: Lights turned off while occupied
               else:
                 - wait_template: >
-                    {{ presence_sensors | select('is_state', 'on') | list | count > 0
-                       or target_entities | select('is_state', 'off') | list | count > 0 }}
-                  timeout: "{{ no_motion_wait | int }}"
+                    {{ presence_sensors | select('is_state', presence_states) | list | count > 0
+                       or (target_entities | select('is_state', 'on') | list | count == 0
+                           and target_entities | select('is_state', 'off') | list | count > 0) }}
+                  timeout: >
+                    {% set ns = namespace(r=0) %}
+                    {% for e in expand(activation_entities) | selectattr('state', 'eq', activation_state) %}
+                      {% set ns.r = [ns.r, (activation_hold | float(0)) - (now() - e.last_changed).total_seconds()] | max %}
+                    {% endfor %}
+                    {{ (no_motion_wait | float(0)) + ns.r }}
                   continue_on_timeout: true
                 - if:
                     - condition: template
                       value_template: "{{ not wait.completed }}"
                   then:
+                    - variables:
+                        off_sent: "{{ now().isoformat() }}"
                     - if:
                         - condition: template
                           value_template: "{{ light_entities | count > 0 }}"
@@ -753,6 +905,7 @@ action:
                             entity_id: "{{ light_entities }}"
                           data: >
                             {{ {'transition': transition | float} if (transition | float(0)) > 0 else {} }}
+                          continue_on_error: true
                     - if:
                         - condition: template
                           value_template: "{{ switch_entities | count > 0 }}"
@@ -760,9 +913,71 @@ action:
                         - service: switch.turn_off
                           target:
                             entity_id: "{{ switch_entities }}"
-                    - stop: No motion for the wait time
+                          continue_on_error: true
+                    - wait_template: >
+                        {{ target_entities | select('is_state', 'on') | list | count == 0
+                           or motion_sensors | select('is_state', presence_states) | list | count > 0 }}
+                      timeout: "{{ 10 + (transition | float(0)) }}"
+                      continue_on_timeout: true
+                    - choose:
+                        - conditions:
+                            - condition: template
+                              value_template: "{{ motion_sensors | select('is_state', presence_states) | list | count > 0 }}"
+                          sequence:
+                            - wait_template: "{{ target_entities | select('is_state', 'on') | list | count == 0 }}"
+                              timeout: 3
+                              continue_on_timeout: true
+                            - wait_template: *not_blocked
+                              timeout: 2
+                              continue_on_timeout: true
+                            - if:
+                                - condition: template
+                                  value_template: *condition_ok
+                                - *sun_ok
+                                - condition: or
+                                  conditions:
+                                    - condition: template
+                                      value_template: *not_blocked
+                                    - condition: template
+                                      value_template: "{{ target_entities | select('is_state', 'on') | list | count > 0 }}"
+                              then:
+                                - *turn_on
+                              else:
+                                - stop: Motion right after the turn-off, but the lights may not turn on now
+                        - conditions:
+                            - condition: template
+                              value_template: >
+                                {{ expand(target_entities) | selectattr('state', 'eq', 'on')
+                                   | selectattr('last_changed', 'lt', as_datetime(off_sent)) | list | count > 0 }}
+                          sequence:
+                            - variables:
+                                stuck: >
+                                  {{ expand(target_entities) | selectattr('state', 'eq', 'on')
+                                     | selectattr('last_changed', 'lt', as_datetime(off_sent))
+                                     | map(attribute='entity_id') | list }}
+                            - if:
+                                - condition: template
+                                  value_template: "{{ stuck | select('search', '^light[.]') | list | count > 0 }}"
+                              then:
+                                - service: light.turn_off
+                                  target:
+                                    entity_id: "{{ stuck | select('search', '^light[.]') | list }}"
+                                  continue_on_error: true
+                            - if:
+                                - condition: template
+                                  value_template: "{{ stuck | select('search', '^switch[.]') | list | count > 0 }}"
+                              then:
+                                - service: switch.turn_off
+                                  target:
+                                    entity_id: "{{ stuck | select('search', '^switch[.]') | list }}"
+                                  continue_on_error: true
+                            - stop: Turned off once more because the lights stayed on
+                      default:
+                        - stop: No motion for the wait time
                 - if:
                     - condition: template
-                      value_template: "{{ presence_sensors | select('is_state', 'on') | list | count == 0 }}"
+                      value_template: >
+                        {{ presence_sensors | select('is_state', presence_states) | list | count == 0
+                           and target_entities | select('is_state', 'on') | list | count == 0 }}
                   then:
                     - stop: Lights turned off in an empty room
