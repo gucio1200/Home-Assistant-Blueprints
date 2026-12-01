@@ -37,253 +37,271 @@ blueprint:
   domain: automation
   source_url: https://github.com/gucio1200/Home-Assistant-Blueprints/blob/main/advanced_motion_automation.yaml
   input:
-    motion_sensors:
-      name: Motion and Occupancy Sensors
-      description: Select one or more motion or occupancy sensors.
-      selector:
-        entity:
-          domain: binary_sensor
-          device_class:
-            - motion
-            - occupancy
-          multiple: true
-    hold_sensors:
-      name: Hold Sensors (Optional)
-      description: >
-        Sensors that keep the lights on while they report presence but never turn them on.
-        E.g. the hall sensors for a stairs light: once someone came down with the stairs
-        light on, it stays on while they are still in the hall.
-      default: []
-      selector:
-        entity:
-          domain: binary_sensor
-          device_class:
-            - motion
-            - occupancy
-            - presence
-          multiple: true
-    door_sensors:
-      name: Door Sensors (Optional)
-      description: >
-        Door contacts that turn the lights on the moment they open, whether someone is
-        arriving or leaving, ahead of the motion sensors and regardless of the blocking
-        entity. They do not keep the lights on: once nobody is detected, the lights go off
-        after the wait time.
-      default: []
-      selector:
-        entity:
-          domain: binary_sensor
-          device_class:
-            - door
-            - garage_door
-            - opening
-            - window
-          multiple: true
-    entity_target:
-      name: Lights and Switches
-      description: Select one or more lights or switches to control.
-      selector:
-        target:
-          entity:
-            domain:
-              - light
-              - switch
-    no_motion_wait:
-      name: Wait Time
-      description: Seconds to keep the light on after last motion. Set to 0 to disable automatic turn-off (automation only turns lights on).
-      default: 120
-      selector:
-        number:
-          min: 0
-          max: 3600
-          unit_of_measurement: seconds
-    set_Control:
-      name: Mode
-      description: Select between a simple Turn On, RGB, or Color Temperature to operate the light(s)
-      default: Turn On
-      selector:
-        select:
-          options:
-            - Turn On
-            - RGB
-            - Temperature
-          mode: list
-    brightness:
-      name: Brightness
-      description: Brightness level (1-255). Set to 0 to keep the light's current brightness.
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 255
-          step: 1
-          mode: slider
-    color:
-      name: Color
-      description: Set RGB color (Only used in RGB Mode)
-      default: [255, 255, 255]
-      selector:
-        color_rgb:
-    color_temperature:
-      name: Color Temperature
-      description: Set color temperature (Only used in Temperature Mode)
-      default: 4000
-      selector:
-        color_temp:
-          unit: kelvin
-          min: 2700
-          max: 6500
-    transition:
-      name: Transition
-      description: Seconds to fade lights on and off. Set to 0 to use the light's default.
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 60
-          step: 0.5
-          mode: slider
-          unit_of_measurement: seconds
-    condition_entity:
-      name: Condition Entity (Optional)
-      description: Select an entity to check its state (optional). If no entity is defined, this condition is not evaluated.
-      default:
-      selector:
-        entity:
-    condition_states:
-      name: Allowed States for Condition Entity
-      description: Enter the states that the condition entity should be in (comma-separated). If a Condition Entity is not defined these values are ignored.
-      default:
-      selector:
-        text:
-    illuminance_threshold:
-      name: Light Level Threshold (Optional)
-      description: >
-        Lights turn on only while the room is darker than this, and they also turn on when
-        the room gets this dark while a motion sensor reports presence. 0 = ignore the light
-        level. The room level is the average of the Illuminance Sensors or, when none are
-        given, of the device illuminance sensors (entity ID containing "illuminance" or
-        "lux") in this automation's area, or in the lights' areas when the automation has
-        no area. Readings older than 24 hours are skipped; without any reading the light
-        level does not block. Within a minute after the lights went off the room still
-        counts as dark for motion, because sensors lag behind the lamp going off.
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 2000
-          step: 1
-          mode: box
-          unit_of_measurement: lx
-    illuminance_sensors:
-      name: Illuminance Sensors (Optional)
-      description: Sensors to average instead of the ones found in the area. Leave empty to find them automatically.
-      default: []
-      selector:
-        entity:
-          domain: sensor
-          device_class: illuminance
-          multiple: true
-    sun_condition:
-      name: Sun Condition (Optional)
-      description: >
-        When the automation may run relative to the sun. None = always (ignore sun).
-        Day = between sunrise and sunset (with offsets). Night = after sunset or before
-        sunrise (with offsets).
-      default: none
-      selector:
-        select:
-          options:
-            - value: none
-              label: None
-            - value: day
-              label: Day
-            - value: night
-              label: Night
-    sun_offset:
-      name: Sun Offset (Shared)
-      description: >
-        Applied to both sunrise and sunset when Sunrise Offset and Sunset Offset are left
-        blank. Keeps existing automations working. Format HH:MM (e.g. 00:30 = 30 minutes,
-        -01:00 = 1 hour before). Positive = after the event, negative = before.
-        Note: 30:00 means 30 hours, not 30 minutes.
-      default: "00:00"
-      selector:
-        text:
-    sunrise_offset:
-      name: Sunrise Offset (Optional)
-      description: >
-        Override for sunrise only. Leave blank to use Sun Offset (Shared).
-        Positive = after sunrise (e.g. 00:30); negative = before (e.g. -00:30).
-        Example — night from 30 min before sunset to 30 min after sunrise: set this to
-        00:30 and Sunset Offset to -00:30.
-      default: ""
-      selector:
-        text:
-    sunset_offset:
-      name: Sunset Offset (Optional)
-      description: >
-        Override for sunset only. Leave blank to use Sun Offset (Shared).
-        Positive = after sunset (e.g. 00:30); negative = before (e.g. -00:30).
-        Example — night from 30 min before sunset to 30 min after sunrise: set this to
-        -00:30 and Sunrise Offset to 00:30.
-      default: ""
-      selector:
-        text:
-    blocking_entity:
-      name: Blocking Entity (Optional)
-      description: Select an entity that will prevent the automation from running when in specified states.
-      default:
-      selector:
-        entity:
-    blocking_states:
-      name: Blocking States
-      description: Enter the states that will prevent the automation from running (comma-separated).
-      default:
-      selector:
-        text:
-    blocking_min_duration:
-      name: Blocking Minimum Duration
-      description: >
-        Seconds the blocking entity must already have been in a blocking state before it
-        blocks. 0 = block at once. A few seconds keep a light that the same motion switched
-        on a moment earlier (e.g. through a sensor shared by two automations) from blocking
-        this one.
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 60
-          step: 1
-          mode: slider
-          unit_of_measurement: seconds
-    resume_on_unblock:
-      name: Resume When Unblocked
-      description: >
-        When the blocking entity leaves its blocking states while a sensor still reports
-        presence, turn the lights on at once instead of waiting for the next motion. A light
-        switched off while the blocking entity is blocking then ends the run, so the
-        automation does not wait for the room to clear first.
-      default: false
-      selector:
-        boolean:
-    relight_mode:
-      name: Relight Mode
-      description: >
-        What to do when a light is turned off (manually or by another automation) while any
-        sensor still reports presence. Immediately = turn it back on. After room clears = keep
-        it off until every sensor has been clear, then react to motion again. Never = leave it
-        off.
-      default: immediate
-      selector:
-        select:
-          options:
-            - value: immediate
-              label: Immediately
-            - value: after_clear
-              label: After room clears
-            - value: never
-              label: Never
+    sensors:
+      name: Sensors
+      icon: mdi:motion-sensor
+      input:
+        motion_sensors:
+          name: Motion and Occupancy Sensors
+          description: Select one or more motion or occupancy sensors.
+          selector:
+            entity:
+              domain: binary_sensor
+              device_class:
+                - motion
+                - occupancy
+              multiple: true
+        hold_sensors:
+          name: Hold Sensors (Optional)
+          description: >
+            Sensors that keep the lights on while they report presence but never turn them on.
+            E.g. the hall sensors for a stairs light: once someone came down with the stairs
+            light on, it stays on while they are still in the hall.
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+              device_class:
+                - motion
+                - occupancy
+                - presence
+              multiple: true
+        door_sensors:
+          name: Door Sensors (Optional)
+          description: >
+            Door contacts that turn the lights on the moment they open, whether someone is
+            arriving or leaving, ahead of the motion sensors and regardless of the blocking
+            entity. They do not keep the lights on: once nobody is detected, the lights go off
+            after the wait time.
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+              device_class:
+                - door
+                - garage_door
+                - opening
+                - window
+              multiple: true
+    lights:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        entity_target:
+          name: Lights and Switches
+          description: Select one or more lights or switches to control.
+          selector:
+            target:
+              entity:
+                domain:
+                  - light
+                  - switch
+        no_motion_wait:
+          name: Wait Time
+          description: Seconds to keep the light on after last motion. Set to 0 to disable automatic turn-off (automation only turns lights on).
+          default: 120
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: seconds
+        set_Control:
+          name: Mode
+          description: Select between a simple Turn On, RGB, or Color Temperature to operate the light(s)
+          default: Turn On
+          selector:
+            select:
+              options:
+                - Turn On
+                - RGB
+                - Temperature
+              mode: list
+        brightness:
+          name: Brightness
+          description: Brightness level (1-255). Set to 0 to keep the light's current brightness.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 255
+              step: 1
+              mode: slider
+        color:
+          name: Color
+          description: Set RGB color (Only used in RGB Mode)
+          default: [255, 255, 255]
+          selector:
+            color_rgb:
+        color_temperature:
+          name: Color Temperature
+          description: Set color temperature (Only used in Temperature Mode)
+          default: 4000
+          selector:
+            color_temp:
+              unit: kelvin
+              min: 2700
+              max: 6500
+        transition:
+          name: Transition
+          description: Seconds to fade lights on and off. Set to 0 to use the light's default.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 0.5
+              mode: slider
+              unit_of_measurement: seconds
+    conditions:
+      name: When To Run
+      icon: mdi:filter-variant
+      collapsed: true
+      input:
+        condition_entity:
+          name: Condition Entity (Optional)
+          description: Select an entity to check its state (optional). If no entity is defined, this condition is not evaluated.
+          default:
+          selector:
+            entity:
+        condition_states:
+          name: Allowed States for Condition Entity
+          description: Enter the states that the condition entity should be in (comma-separated). If a Condition Entity is not defined these values are ignored.
+          default:
+          selector:
+            text:
+        illuminance_threshold:
+          name: Light Level Threshold (Optional)
+          description: >
+            Lights turn on only while the room is darker than this, and they also turn on when
+            the room gets this dark while a motion sensor reports presence. 0 = ignore the light
+            level. The room level is the average of the Illuminance Sensors or, when none are
+            given, of the device illuminance sensors (entity ID containing "illuminance" or
+            "lux") in this automation's area, or in the lights' areas when the automation has
+            no area. Readings older than 24 hours are skipped; without any reading the light
+            level does not block. Within a minute after the lights went off the room still
+            counts as dark for motion, because sensors lag behind the lamp going off.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 2000
+              step: 1
+              mode: box
+              unit_of_measurement: lx
+        illuminance_sensors:
+          name: Illuminance Sensors (Optional)
+          description: Sensors to average instead of the ones found in the area. Leave empty to find them automatically.
+          default: []
+          selector:
+            entity:
+              domain: sensor
+              device_class: illuminance
+              multiple: true
+        sun_condition:
+          name: Sun Condition (Optional)
+          description: >
+            When the automation may run relative to the sun. None = always (ignore sun).
+            Day = between sunrise and sunset (with offsets). Night = after sunset or before
+            sunrise (with offsets).
+          default: none
+          selector:
+            select:
+              options:
+                - value: none
+                  label: None
+                - value: day
+                  label: Day
+                - value: night
+                  label: Night
+        sun_offset:
+          name: Sun Offset (Shared)
+          description: >
+            Applied to both sunrise and sunset when Sunrise Offset and Sunset Offset are left
+            blank. Keeps existing automations working. Format HH:MM (e.g. 00:30 = 30 minutes,
+            -01:00 = 1 hour before). Positive = after the event, negative = before.
+            Note: 30:00 means 30 hours, not 30 minutes.
+          default: "00:00"
+          selector:
+            text:
+        sunrise_offset:
+          name: Sunrise Offset (Optional)
+          description: >
+            Override for sunrise only. Leave blank to use Sun Offset (Shared).
+            Positive = after sunrise (e.g. 00:30); negative = before (e.g. -00:30).
+            Example — night from 30 min before sunset to 30 min after sunrise: set this to
+            00:30 and Sunset Offset to -00:30.
+          default: ""
+          selector:
+            text:
+        sunset_offset:
+          name: Sunset Offset (Optional)
+          description: >
+            Override for sunset only. Leave blank to use Sun Offset (Shared).
+            Positive = after sunset (e.g. 00:30); negative = before (e.g. -00:30).
+            Example — night from 30 min before sunset to 30 min after sunrise: set this to
+            -00:30 and Sunrise Offset to 00:30.
+          default: ""
+          selector:
+            text:
+    blocking:
+      name: Blocking And Relight
+      icon: mdi:lightbulb-off-outline
+      collapsed: true
+      input:
+        blocking_entity:
+          name: Blocking Entity (Optional)
+          description: Select an entity that will prevent the automation from running when in specified states.
+          default:
+          selector:
+            entity:
+        blocking_states:
+          name: Blocking States
+          description: Enter the states that will prevent the automation from running (comma-separated).
+          default:
+          selector:
+            text:
+        blocking_min_duration:
+          name: Blocking Minimum Duration
+          description: >
+            Seconds the blocking entity must already have been in a blocking state before it
+            blocks. 0 = block at once. A few seconds keep a light that the same motion switched
+            on a moment earlier (e.g. through a sensor shared by two automations) from blocking
+            this one.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              mode: slider
+              unit_of_measurement: seconds
+        resume_on_unblock:
+          name: Resume When Unblocked
+          description: >
+            When the blocking entity leaves its blocking states while a sensor still reports
+            presence, turn the lights on at once instead of waiting for the next motion. A light
+            switched off while the blocking entity is blocking then ends the run, so the
+            automation does not wait for the room to clear first.
+          default: false
+          selector:
+            boolean:
+        relight_mode:
+          name: Relight Mode
+          description: >
+            What to do when a light is turned off (manually or by another automation) while any
+            sensor still reports presence. Immediately = turn it back on. After room clears = keep
+            it off until every sensor has been clear, then react to motion again. Never = leave it
+            off.
+          default: immediate
+          selector:
+            select:
+              options:
+                - value: immediate
+                  label: Immediately
+                - value: after_clear
+                  label: After room clears
+                - value: never
+                  label: Never
 
 mode: single
 max_exceeded: silent
@@ -315,7 +333,7 @@ trigger:
     id: resume
   - platform: template
     id: relight
-    value_template: >
+    value_template: &targets >
       {% set t = entity_target if entity_target is mapping else {} %}
       {% set explicit = t.get('entity_id', []) %}
       {% set explicit = [explicit] if explicit is string else (explicit or []) %}
@@ -332,7 +350,11 @@ trigger:
       {% endfor %}
       {% set found = explicit | select('search', '^(light|switch)[.]') | list
          + ns.e | select('search', '^light[.]') | reject('is_hidden_entity') | list %}
-      {{ found | select('is_state', 'off') | list | count > 0 }}
+      {% if targets_as_list is defined %}
+        {{ found | unique | list }}
+      {% else %}
+        {{ found | select('is_state', 'off') | list | count > 0 }}
+      {% endif %}
   - platform: template
     id: dark
     value_template: &light_level >
@@ -406,24 +428,8 @@ variables:
   blocking_min_duration: !input blocking_min_duration
   resume_on_unblock: !input resume_on_unblock
   entity_target: !input entity_target
-  target_entities: >
-    {% set t = entity_target if entity_target is mapping else {} %}
-    {% set explicit = t.get('entity_id', []) %}
-    {% set explicit = [explicit] if explicit is string else (explicit or []) %}
-    {% set ns = namespace(e=[]) %}
-    {% for key in ['area_id', 'device_id', 'label_id', 'floor_id'] %}
-      {% set v = t.get(key, []) %}
-      {% for item in ([v] if v is string else (v or [])) %}
-        {% if key == 'area_id' %}{% set ns.e = ns.e + area_entities(item) %}
-        {% elif key == 'device_id' %}{% set ns.e = ns.e + device_entities(item) %}
-        {% elif key == 'label_id' %}{% set ns.e = ns.e + label_entities(item) %}
-        {% else %}{% for a in floor_areas(item) %}{% set ns.e = ns.e + area_entities(a) %}{% endfor %}
-        {% endif %}
-      {% endfor %}
-    {% endfor %}
-    {% set found = explicit | select('search', '^(light|switch)[.]') | list
-       + ns.e | select('search', '^light[.]') | reject('is_hidden_entity') | list %}
-    {{ found | unique | list }}
+  targets_as_list: true
+  target_entities: *targets
   light_entities: "{{ target_entities | select('search', '^light[.]') | list }}"
   switch_entities: "{{ target_entities | select('search', '^switch[.]') | list }}"
   light_data: >
