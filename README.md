@@ -16,7 +16,6 @@ If you like this blueprint and want to support me, feel free to leave a donation
 - **Color Temperature Control**: Slider-based Kelvin temperature selection (improvements by [@smithad150](https://github.com/smithad150/))
 - Configurable brightness levels (0-255)
 - Conditional activation based on the state of another entity
-- Sun position awareness with configurable offset (day/night conditions)
 - Blocking functionality to prevent activation in certain scenarios
 - Configurable wait time after motion stops
 - Support for both light and switch entities
@@ -59,8 +58,6 @@ You can add this blueprint to your Home Assistant instance by:
 - **Allowed States**: Comma-separated list of states for the condition entity
 - **Light Level Threshold** (default: 0 = off, in lx): lights turn on only while the room is darker than this, and they also turn on when the room gets this dark while a motion sensor reports presence (someone sitting in the room at dusk). The room level is the average of the **Illuminance Sensors** or, when none are given, of the device illuminance sensors (entity ID containing `illuminance` or `lux`) in the automation's area, or in the lights' areas when the automation has no area, so a new sensor in the room is picked up on its own. Readings older than 24 hours are skipped, and without any reading the light level does not block. Lights that are already on are taken over regardless of the level. Within a minute after the lights went off the room still counts as dark for motion (sensors lag behind the lamp), and the dark trigger waits that minute, so switching a light off by hand does not bring it straight back.
 - **Illuminance Sensors** (optional): sensors to average instead of the automatic ones.
-- **Sun Condition**: Option to activate only during day, night, or regardless of sun position
-- **Sun Offset**: Time offset from sunrise/sunset. Use **HH:MM** (hours:minutes), e.g. 30 minutes = `00:30`, 1 hour = `01:00`. Use a leading minus for “before” (e.g. `-01:00`). **Note:** `30:00` is interpreted as 30 *hours*, not 30 minutes.
 - **Blocking Entity**: Entity that can prevent the automation from running
 - **Blocking States**: States of the blocking entity that will prevent activation
 - **Blocking Minimum Duration** (default: 0): the blocking entity only blocks once it has been in a blocking state for this many seconds. Use a few seconds when two automations share a sensor and block each other's lights, so a light that the same motion switched on a moment earlier does not block this one.
@@ -73,13 +70,13 @@ You can add this blueprint to your Home Assistant instance by:
 
 ## How It Works
 
-1. When motion is detected, an activation entity changes to its Activation State (e.g. a door opens), or the room gets darker than the Light Level Threshold while someone is present, the blueprint checks all configured conditions (entity states, sun position, light level, blocking entities; activations skip the blocking entity)
+1. When motion is detected, an activation entity changes to its Activation State (e.g. a door opens), or the room gets darker than the Light Level Threshold while someone is present, the blueprint checks all configured conditions (entity states, light level, blocking entities; activations skip the blocking entity)
 2. If conditions are met, lights turn on based on the selected mode:
    - **Turn On mode**: Lights turn on with optional brightness setting
    - **RGB mode**: Lights turn on with selected color and brightness
    - **Temperature mode**: Lights turn on with selected color temperature and brightness
 3. When **all** motion and hold sensors report no motion, if **Wait Time** is greater than 0, the blueprint waits for the configured time period, then turns the lights off. Any sensor detecting motion during that period restarts the countdown, even while a blocking entity prevents a new run.
-4. Reloading an automation (editing it, re-importing the blueprint) or restarting Home Assistant cancels a running countdown. The blueprint listens for Home Assistant start and `automation_reloaded` and, for the automations that were actually reloaded, restarts the countdown for lights that are still on, without turning anything on and without checking the blocking entity, the condition entity or the sun position. Right after a Home Assistant start, lights from integrations that publish their state late (e.g. Zigbee lights before Zigbee2MQTT republishes them) are still `unknown`/`unavailable`; the blueprint waits up to 3 minutes for their real state and then restarts the countdown only if something is actually on. Motion ends that wait early and is handled like a normal motion trigger (with `mode: single` the motion trigger itself would be dropped while the resume run is waiting). If **Wait Time** is 0, the turn-off sequence is skipped and lights stay on until turned off by another automation or manually.
+4. Reloading an automation (editing it, re-importing the blueprint) or restarting Home Assistant cancels a running countdown. The blueprint listens for Home Assistant start and `automation_reloaded` and, for the automations that were actually reloaded, restarts the countdown for lights that are still on, without turning anything on and without checking the blocking entity or the condition entity. Right after a Home Assistant start, lights from integrations that publish their state late (e.g. Zigbee lights before Zigbee2MQTT republishes them) are still `unknown`/`unavailable`; the blueprint waits up to 3 minutes for their real state and then restarts the countdown only if something is actually on. Motion ends that wait early and is handled like a normal motion trigger (with `mode: single` the motion trigger itself would be dropped while the resume run is waiting). If **Wait Time** is 0, the turn-off sequence is skipped and lights stay on until turned off by another automation or manually.
 5. The lights count as switched off only when none of the targets is on. One lamp switched off by hand, or one that did not come on, does not stop the countdown for the others, and Relight Mode applies only when every target is off. Service calls use `continue_on_error`; when no light comes on within 15 seconds the run ends and the next motion tries again. A turn-off is checked after 10 seconds (plus the transition) and sent once more to the lights that stayed on since then; motion within that time turns the lights back on.
 
 ## Advanced Functionality
@@ -88,9 +85,8 @@ The blueprint includes several advanced features:
 
 - **Mode: single** - One run owns the lights from turn-on to turn-off; it tracks motion, manual switch-off and relighting itself, so new triggers while it runs are ignored and the countdown is never reset by unrelated events
 - **Lights and Switches** can be entities, areas, devices, labels or floors; areas/devices/labels/floors contribute their non-hidden light entities, switches must be listed as entities
-- **Multiple Condition Checks** - Evaluates entity states, sun position, and blocking conditions
+- **Multiple Condition Checks** - Evaluates entity states, light level and blocking conditions
 - **Template Conditions** - Uses templating for flexible condition evaluation
-- **Sun Position with Offset** - Allows fine-tuning of day/night detection
 - **Multiple Operating Modes** - Choose between simple on/off, RGB color control, or color temperature control
 - **Visual Color Selection** - RGB color picker with color wheel interface
 - **Flexible Entity Support** - Works with both light and switch entities
@@ -100,7 +96,7 @@ The blueprint includes several advanced features:
 - **Hallway Lighting**: Turn on hallway lights when motion is detected, but only at night (using Temperature mode for warm white)
 - **Bathroom Lights**: Activate with custom brightness and color temperature based on time of day
 - **Kitchen Under-cabinet Lighting**: Turn on when motion is detected but only if the main kitchen light is off (using RGB mode for accent colors)
-- **Outdoor Pathway Lights**: Activate only after sunset with a specific RGB color and brightness
+- **Outdoor Pathway Lights**: Activate only at night (a night binary sensor as the condition entity, with Resume When Allowed so the lights also come on when night starts while someone is outside)
 - **Bedroom Night Light**: Use Temperature mode with warm color temperature (2700-3000K) for night-time motion activation
 - **Workshop Lighting**: Use RGB mode to set bright white or specific colors for task lighting
 
@@ -115,7 +111,6 @@ If your automation isn't working as expected:
 - **Wait Time 0**: A wait time of 0 means the automation never turns the lights off (on-only mode). If you want “turn off as soon as motion clears”, set wait time to 1 second or your sensor’s clear delay instead.
 - Check that your motion sensors are correctly reporting motion
 - Verify that any conditional entities have the expected states
-- **Sun offset**: Use HH:MM (e.g. `00:30` for 30 min, `01:00` for 1 hr). Avoid `30:00` — that means 30 hours. If “after sunset + offset” behaves oddly (e.g. condition fails in the evening), this is a [known quirk](https://github.com/home-assistant/core/issues/134471) in some versions: the condition can reference the next day’s sunset; using a smaller offset or trying a different HA version may help.
 - Check that blocking entities aren't preventing activation
 - Verify that the selected mode (Turn On, RGB, or Temperature) matches your light's capabilities
 - For RGB mode, ensure your lights support color changes
