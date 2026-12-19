@@ -25,6 +25,11 @@ blueprint:
     Lights Left On also switches off lights that are on while nobody is detected, e.g. after
     a power cut.
 
+    Lights that somebody switches on (app, dashboard, voice, remote, wall switch) are left
+    alone until they are switched off again: motion does not take them over and an empty room
+    does not turn them off, also after a Home Assistant restart. Lights Switched On By Hand
+    extends this to lights dimmed by hand or turns it off.
+
     Light Level Threshold: the lights turn on only while the room is darker than the
     threshold, and they also turn on when the room gets that dark while someone is
     present. The room level is the average of the illuminance sensors in the automation's
@@ -41,6 +46,8 @@ blueprint:
     switches as entities.
 
   domain: automation
+  homeassistant:
+    min_version: 2026.12.0
   source_url: https://github.com/gucio1200/Home-Assistant-Blueprints/blob/main/advanced_motion_automation.yaml
   input:
     sensors:
@@ -66,7 +73,8 @@ blueprint:
           description: >
             Sensors that keep the lights on while they report presence but never turn them on.
             E.g. the hall sensors for a stairs light: once someone came down with the stairs
-            light on, it stays on while they are still in the hall.
+            light on, it stays on while they are still in the hall. A light or switch counts
+            while it is on, e.g. the other lamp of a pair.
           default: []
           selector:
             entity:
@@ -74,6 +82,8 @@ blueprint:
                 - binary_sensor
                 - media_player
                 - input_boolean
+                - light
+                - switch
               multiple: true
         door_sensors:
           name: Activation Entities (Optional)
@@ -134,12 +144,34 @@ blueprint:
           description: >
             Also turn the lights off, after the Wait Time, when they are on while no sensor
             reports presence, even if this automation did not turn them on. Catches lamps that
-            come back on after a power cut. It also turns off a lamp switched on by hand while
-            no sensor sees anyone. Lamps switched on by another automation are left alone, and
-            so is everything while the blocking entity blocks (unless it is one of the lights).
+            come back on after a power cut. A lamp switched on in an app, by voice or with a
+            remote is still left on (see the next option), but one switched on at its own wall
+            switch looks the same as after a power cut and goes off. Lamps switched on by
+            another automation are left alone, and so is everything while the blocking entity
+            blocks (unless it is one of the lights).
           default: false
           selector:
             boolean:
+        keep_manual_on:
+          name: Lights Switched On By Hand
+          description: >
+            What happens to lights that somebody switched on in an app, on a dashboard, by voice,
+            with a remote or at the wall switch. Leave on = the automation does not touch the
+            lights until all of them are off again, whoever comes and goes. The second option
+            does the same once somebody dims or recolors lights that this automation turned on,
+            in an app or with a remote. Turn off = they go off after the Wait Time like the
+            others. Lights switched on by another automation are left on as well, until an
+            activation entity fires.
+          default: switched_on
+          selector:
+            select:
+              options:
+                - value: switched_on
+                  label: Leave on
+                - value: adjusted
+                  label: Leave on, also after dimming by hand
+                - value: turn_off
+                  label: Turn off
         set_Control:
           name: Mode
           description: Select between a simple Turn On, RGB, or Color Temperature to operate the light(s)
@@ -297,8 +329,7 @@ blueprint:
                 - value: never
                   label: Never
 
-mode: single
-max_exceeded: silent
+mode: restart
 
 trigger_variables:
   entity_target: !input entity_target
@@ -312,6 +343,8 @@ trigger_variables:
   condition_states: !input condition_states
   hold_sensors: !input hold_sensors
   turn_off_unattended: !input turn_off_unattended
+  keep_manual_on: !input keep_manual_on
+  no_motion_wait: !input no_motion_wait
   presence_states:
     - "on"
     - playing
@@ -448,6 +481,40 @@ trigger:
       {% else %}
         {{ false }}
       {% endif %}
+    for: "00:00:02"
+  - platform: light.turned_on
+    target: !input entity_target
+    enabled: "{{ keep_manual_on != 'turn_off' and no_motion_wait | int(0) > 0 }}"
+    id: manual
+  - platform: switch.turned_on
+    target: !input entity_target
+    enabled: "{{ keep_manual_on != 'turn_off' and no_motion_wait | int(0) > 0 }}"
+    id: manual
+  - platform: template
+    enabled: "{{ keep_manual_on == 'adjusted' and no_motion_wait | int(0) > 0 }}"
+    id: manual
+    value_template: >
+      {% set t = entity_target if entity_target is mapping else {} %}
+      {% set explicit = t.get('entity_id', []) %}
+      {% set explicit = [explicit] if explicit is string else (explicit or []) %}
+      {% set ns = namespace(e=[]) %}
+      {% for key in ['area_id', 'device_id', 'label_id', 'floor_id'] %}
+        {% set v = t.get(key, []) %}
+        {% for item in ([v] if v is string else (v or [])) %}
+          {% if key == 'area_id' %}{% set ns.e = ns.e + area_entities(item) %}
+          {% elif key == 'device_id' %}{% set ns.e = ns.e + device_entities(item) %}
+          {% elif key == 'label_id' %}{% set ns.e = ns.e + label_entities(item) %}
+          {% else %}{% for a in floor_areas(item) %}{% set ns.e = ns.e + area_entities(a) %}{% endfor %}
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+      {% set found = explicit | select('search', '^(light|switch)[.]') | list
+         + ns.e | select('search', '^light[.]') | reject('is_hidden_entity') | list %}
+      {% set remotes = states.event | rejectattr('attributes.device_class', 'in', ['motion', 'doorbell'])
+         | map(attribute='context.id') | list %}
+      {% set lit = expand(found) | selectattr('state', 'eq', 'on') | list %}
+      {{ lit | selectattr('context.user_id') | list | count > 0
+         or lit | selectattr('context.parent_id', 'in', remotes) | list | count > 0 }}
 
 variables:
   motion_sensors: !input motion_sensors
@@ -462,6 +529,8 @@ variables:
   color_temperature: !input color_temperature
   transition: !input transition
   no_motion_wait: !input no_motion_wait
+  turn_off_unattended: !input turn_off_unattended
+  keep_manual_on: !input keep_manual_on
   condition_entity: !input condition_entity
   condition_states: !input condition_states
   blocking_entity: !input blocking_entity
@@ -495,10 +564,74 @@ variables:
       {% set ns.n = ns.n + 1 %}
     {% endfor %}
     {{ ns.n > 0 }}
+  running: "{{ (this.attributes.current if this else 0) | int(0) > 0 }}"
+  last_run: "{{ as_timestamp(this.attributes.last_triggered, 0) if this else 0 }}"
+  switched_by: >
+    {% if trigger.id != 'manual' or trigger.to_state is none %}
+      unknown
+    {% else %}
+      {% set c = trigger.to_state.context %}
+      {% set remotes = states.event | rejectattr('attributes.device_class', 'in', ['motion', 'doorbell'])
+         | map(attribute='context.id') | list %}
+      {% set ns = namespace(ms=0) %}
+      {% for char in c.id[:10] %}
+        {% set ns.ms = ns.ms * 32 + '0123456789ABCDEFGHJKMNPQRSTVWXYZ'.find(char) %}
+      {% endfor %}
+      {% if c.user_id or c.parent_id in remotes %}
+        person
+      {% elif c.parent_id %}
+        automation
+      {% elif c.id | length != 26 or as_timestamp(trigger.to_state.last_changed) - ns.ms / 1000 > 0.003 %}
+        person
+      {% else %}
+        device
+      {% endif %}
+    {% endif %}
+  past: {}
+  by_hand: false
 
 condition:
   - condition: and
     conditions:
+      - condition: or
+        conditions:
+          - condition: trigger
+            id: manual
+          - condition: template
+            value_template: "{{ not running }}"
+      - condition: or
+        conditions:
+          - condition: not
+            conditions:
+              - condition: trigger
+                id: manual
+          - condition: template
+            value_template: >
+              {% if trigger.from_state is none or trigger.to_state is none
+                    or (running and this.context.id in [trigger.to_state.context.id, trigger.to_state.context.parent_id]) %}
+                {{ false }}
+              {% elif running and relight_effective == 'immediate' and trigger.from_state.state == 'off'
+                      and as_timestamp(trigger.to_state.last_changed) - as_timestamp(trigger.from_state.last_changed) < 2
+                      and expand(target_entities) | selectattr('state', 'eq', 'on')
+                          | selectattr('last_changed', 'lt', trigger.from_state.last_changed) | list | count == 0 %}
+                {{ false }}
+              {% elif trigger.platform == 'template' %}
+                {% set ns = namespace(kept=false) %}
+                {% for s in expand(target_entities) if s.state == 'on' and 0 <= last_run - as_timestamp(s.last_changed) < 1 %}
+                  {% set ns.kept = true %}
+                {% endfor %}
+                {{ trigger.from_state.state in ['on', 'off'] and not (running and ns.kept) }}
+              {% elif trigger.entity_id not in target_entities %}
+                {{ false }}
+              {% elif switched_by == 'device' %}
+                {{ not turn_off_unattended
+                   and not (running and (relight_effective == 'immediate'
+                                         or trigger.from_state.context.id == this.context.id))
+                   and not (as_timestamp(trigger.from_state.last_changed) < last_run
+                            and as_timestamp(now()) - last_run < 30) }}
+              {% else %}
+                {{ switched_by == 'person' or not turn_off_unattended }}
+              {% endif %}
       - condition: or
         conditions:
           - condition: not
@@ -541,6 +674,7 @@ condition:
             id:
               - resume
               - door
+              - manual
           - condition: template
             value_template: &not_blocked >
               {% set b = states[blocking_entity] if blocking_entity else none %}
@@ -549,7 +683,9 @@ condition:
       - condition: or
         conditions:
           - condition: trigger
-            id: resume
+            id:
+              - resume
+              - manual
           - condition: template
             value_template: &condition_ok >
               {% set allowed = (condition_states or '').split(',') | map('trim') | list %}
@@ -560,6 +696,7 @@ condition:
             id:
               - resume
               - relight
+              - manual
           - condition: template
             value_template: &light_ok >
               {% set limit = illuminance_threshold | float(0) %}
@@ -573,25 +710,89 @@ condition:
               {% endif %}
 action:
   # Resume after an HA start: Zigbee lights are 'unknown' until Zigbee2MQTT republishes them,
-  # so wait (max 3 min) for real states. Motion ends the wait early: with mode single a
-  # motion trigger arriving now would be dropped, so this run handles it (see the choose below).
+  # so wait (max 3 min) for real states. Motion ends the wait early: a motion trigger
+  # arriving during a run is dropped, so this run handles it (see the choose below).
   - if:
       - condition: trigger
         id: resume
     then:
       - if:
           - condition: template
+            value_template: >
+              {{ trigger.platform != 'template' and keep_manual_on != 'turn_off'
+                 and no_motion_wait | int(0) > 0 }}
+        then:
+          - service: recorder.get_history
+            data:
+              entity_id: >
+                {{ (target_entities + expand(target_entities) | map(attribute='entity_id') | list
+                    + presence_sensors) | unique | list }}
+              start_time: >
+                {% set run = [as_datetime(last_run - 60), utcnow() - timedelta(hours=72)] | max %}
+                {{ ([run, utcnow() - timedelta(hours=12)] | min).isoformat() }}
+              allow_truncation: true
+            response_variable: past
+            continue_on_error: true
+          - variables:
+              by_hand: >
+                {% set history = past.history | default({}) %}
+                {% set ns = namespace(lit=[], seen=[], clear=0, empty=0, started=false) %}
+                {% for e in (target_entities + expand(target_entities) | map(attribute='entity_id') | list) | unique %}
+                  {% set now_on = as_timestamp(states[e].last_changed) if is_state(e, 'on') else none %}
+                  {% set lamp = namespace(since=now_on) %}
+                  {% for p in history.get(e, []) | reverse %}
+                    {% if p.state == 'on' %}
+                      {% set lamp.since = as_timestamp(p.start) %}
+                    {% elif p.state not in ['unavailable', 'unknown'] %}
+                      {% break %}
+                    {% endif %}
+                  {% endfor %}
+                  {% if lamp.since is not none %}
+                    {% set ns.lit = ns.lit + [lamp.since] %}
+                  {% endif %}
+                  {% for on in [now_on, lamp.since] if on is not none and 0 <= last_run - on < 1 %}
+                    {% set ns.started = true %}
+                  {% endfor %}
+                {% endfor %}
+                {% if ns.lit %}
+                  {% for e in presence_sensors %}
+                    {% set known = history.get(e, []) %}
+                    {% set ns.seen = ns.seen
+                       + known | selectattr('state', 'in', presence_states + ['unavailable', 'unknown']) | list
+                       + [{'start': known[-1].end if known else (utcnow() - timedelta(hours=12)).isoformat(),
+                           'end': utcnow().isoformat()}] %}
+                  {% endfor %}
+                  {% set started = as_datetime(this.last_changed) if this else utcnow() %}
+                  {% set alive = states.automation | map(attribute='attributes.last_triggered')
+                     | select('datetime') | select('lt', started) | list + [as_datetime(last_run)] %}
+                  {% set ns.seen = ns.seen + [{'start': (alive | max).isoformat(), 'end': started.isoformat()}] %}
+                  {% set ns.clear = ns.lit | min %}
+                  {% for p in ns.seen | sort(attribute='start') %}
+                    {% set ns.empty = [ns.empty, as_timestamp(p.start) - ns.clear] | max %}
+                    {% set ns.clear = [ns.clear, as_timestamp(p.end)] | max %}
+                  {% endfor %}
+                {% endif %}
+                {{ ns.started or ns.empty > no_motion_wait | float(0) + activation_hold | float(0) + 900 }}
+              past: {}
+      - if:
+          - condition: template
             value_template: "{{ trigger.platform == 'homeassistant' }}"
         then:
           - wait_template: >
-              {{ (target_entities + presence_sensors) | select('is_state', ['unknown', 'unavailable']) | list | count == 0
-                 or motion_sensors | select('is_state', presence_states) | list | count > 0 }}
+              {% set others = expand(target_entities) | map(attribute='entity_id') | list if by_hand else presence_sensors %}
+              {{ (target_entities + others) | select('is_state', ['unknown', 'unavailable']) | list | count == 0
+                 or (not by_hand and motion_sensors | select('is_state', presence_states) | list | count > 0) }}
             timeout: 180
             continue_on_timeout: true
+          - variables:
+              by_hand: >
+                {{ by_hand or (keep_manual_on != 'turn_off' and no_motion_wait | int(0) > 0
+                   and expand(target_entities) | selectattr('state', 'eq', 'on')
+                       | selectattr('context.user_id') | list | count > 0) }}
       - if:
           - condition: template
             value_template: >
-              {{ target_entities | select('is_state', 'on') | list | count == 0
+              {{ not by_hand and target_entities | select('is_state', 'on') | list | count == 0
                  and motion_sensors | select('is_state', presence_states) | list | count == 0 }}
         then:
           - stop: Nothing is on after the restart
@@ -653,6 +854,29 @@ action:
                              and target_entities | select('is_state', 'off') | list | count > 0 }}
                     sequence:
                       - stop: Room cleared while the lights were kept off
+      - conditions:
+          - condition: template
+            value_template: "{{ by_hand or trigger.id == 'manual' }}"
+        sequence:
+          - service: homeassistant.save_persistent_states
+            continue_on_error: true
+          - wait_template: >
+              {{ (target_entities | select('is_state', 'on') | list | count == 0
+                  and target_entities | select('is_state', 'off') | list | count > 0)
+                 or (switched_by == 'automation'
+                     and expand(activation_entities)
+                         | rejectattr('state', 'in', [activation_state, 'unavailable', 'unknown']) | list | count > 0) }}
+          - wait_template: >
+              {{ (target_entities | select('is_state', 'on') | list | count == 0
+                  and target_entities | select('is_state', 'off') | list | count > 0)
+                 or (switched_by == 'automation'
+                     and expand(activation_entities) | selectattr('state', 'eq', activation_state)
+                         | selectattr('last_changed', 'gt', now() - timedelta(seconds=5)) | list | count > 0) }}
+          - if:
+              - condition: template
+                value_template: "{{ target_entities | select('is_state', 'on') | list | count > 0 }}"
+            then:
+              - *turn_on
       - conditions:
           - condition: or
             conditions:
