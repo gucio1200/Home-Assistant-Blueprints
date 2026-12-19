@@ -18,9 +18,12 @@ If you like this blueprint and want to support me, feel free to leave a donation
 - Conditional activation based on the state of another entity
 - Blocking functionality to prevent activation in certain scenarios
 - Configurable wait time after motion stops
+- Leaves lights switched on by hand alone until they are switched off again, also after a Home Assistant restart
 - Support for both light and switch entities
 
 ## Installation
+
+Requires Home Assistant 2026.12 or newer.
 
 You can add this blueprint to your Home Assistant instance by:
 
@@ -46,11 +49,17 @@ You can add this blueprint to your Home Assistant instance by:
 - **Brightness**: Light brightness level (0-255). Leave empty to keep the light's current brightness.
 - **Color**: RGB color selection using visual color picker (only used in RGB mode, default: white [255, 255, 255])
 - **Color Temperature**: Kelvin temperature selection via slider (only used in Temperature mode, default: 4000K, range: 2700-6500K)
-- **Hold Sensors**: sensors that keep the lights on while they report presence but never turn them on, e.g. the hall sensors for a stairs light. Same entity types as the motion sensors.
+- **Hold Sensors**: sensors that keep the lights on while they report presence but never turn them on, e.g. the hall sensors for a stairs light. Same entity types as the motion sensors, plus lights and switches, which count while they are on, e.g. the other lamp of a pair.
 - **Activation Entities** (formerly Door Sensors): entities that turn the lights on the moment they change to the **Activation State**, ahead of the motion sensors and regardless of the blocking entity (the condition entity and the light level still apply): door contacts opening (state `on`), whether someone is arriving or leaving, or e.g. a TV switch turning off (state `off`). They do not keep the lights on.
 - **Activation State** (default: `on`): the state the activation entities change to.
 - **Activation Hold Time** (default: 0): seconds the lights stay on after an activation even when nobody is detected, also when the lights were already on, e.g. 120 to light the room for a while after the TV is switched off. An activation while the lights are kept off by Relight Mode turns them on again.
-- **Turn Off Lights Left On** (default: off): also turn the lights off, after the Wait Time, when they are on while no sensor reports presence, even if the automation did not turn them on. Catches lamps that come back on after a power cut; it also turns off a lamp switched on by hand while no sensor sees anyone. Lamps switched on by another automation are left alone, and so is everything while the blocking entity blocks (unless the blocking entity is one of the lights).
+- **Turn Off Lights Left On** (default: off): also turn the lights off, after the Wait Time, when they are on while no sensor reports presence, even if the automation did not turn them on. Catches lamps that come back on after a power cut. A lamp switched on in an app, by voice or with a remote is still left on (see the next option), but one switched on at its own wall switch looks the same as after a power cut and goes off. Lamps switched on by another automation are left alone, and so is everything while the blocking entity blocks (unless the blocking entity is one of the lights).
+- **Lights Switched On By Hand** (default: Leave on): what happens to lights that somebody switched on in an app, on a dashboard, by voice, with a remote or at the wall switch:
+  - **Leave on** – the automation does not touch the lights until all of them are off again, whoever comes and goes. Then it works as usual.
+  - **Leave on, also after dimming by hand** – the same once somebody dims or recolors lights that this automation turned on, in an app or with a remote (a remote that Home Assistant shows as an event entity).
+  - **Turn off** – they go off after the Wait Time like the others.
+
+  Lights switched on by another automation are left on as well, until an activation entity fires. With **Turn Off Lights Left On** the automation takes those over on the next motion instead. A lamp that comes back from `unavailable` was not switched on by hand.
 
 ### Conditional Controls
 
@@ -76,14 +85,15 @@ You can add this blueprint to your Home Assistant instance by:
    - **RGB mode**: Lights turn on with selected color and brightness
    - **Temperature mode**: Lights turn on with selected color temperature and brightness
 3. When **all** motion and hold sensors report no motion, if **Wait Time** is greater than 0, the blueprint waits for the configured time period, then turns the lights off. Any sensor detecting motion during that period restarts the countdown, even while a blocking entity prevents a new run.
-4. Reloading an automation (editing it, re-importing the blueprint) or restarting Home Assistant cancels a running countdown. The blueprint listens for Home Assistant start and `automation_reloaded` and, for the automations that were actually reloaded, restarts the countdown for lights that are still on, without turning anything on and without checking the blocking entity or the condition entity. Right after a Home Assistant start, lights from integrations that publish their state late (e.g. Zigbee lights before Zigbee2MQTT republishes them) are still `unknown`/`unavailable`; the blueprint waits up to 3 minutes for their real state and then restarts the countdown only if something is actually on. Motion ends that wait early and is handled like a normal motion trigger (with `mode: single` the motion trigger itself would be dropped while the resume run is waiting). If **Wait Time** is 0, the turn-off sequence is skipped and lights stay on until turned off by another automation or manually.
+4. Reloading an automation (editing it, re-importing the blueprint) or restarting Home Assistant cancels a running countdown. The blueprint listens for Home Assistant start and `automation_reloaded` and, for the automations that were actually reloaded, restarts the countdown for lights that are still on, without turning anything on and without checking the blocking entity or the condition entity. Right after a Home Assistant start, lights from integrations that publish their state late (e.g. Zigbee lights before Zigbee2MQTT republishes them) are still `unknown`/`unavailable`; the blueprint waits up to 3 minutes for their real state and then restarts the countdown only if something is actually on. Motion ends that wait early and is handled like a normal motion trigger (the motion trigger itself is ignored while the resume run is waiting). If **Wait Time** is 0, the turn-off sequence is skipped and lights stay on until turned off by another automation or manually.
 5. The lights count as switched off only when none of the targets is on. One lamp switched off by hand, or one that did not come on, does not stop the countdown for the others, and Relight Mode applies only when every target is off. Service calls use `continue_on_error`; when no light comes on within 15 seconds the run ends and the next motion tries again. A turn-off is checked after 10 seconds (plus the transition) and sent once more to the lights that stayed on since then; motion within that time turns the lights back on.
+6. Who switched a light on is read from the context of its off-to-on change: a user, a remote (an event entity), another automation, a command without a user (e.g. a voice satellite), or the device itself (its wall switch). The automation's own commands do not count, also when the lamp answers late or when somebody taps again while the automation is turning the light back on. Pressing "on" for a light that is already on changes nothing, so it does not count either. Home Assistant forgets who it was when it restarts, so after a restart or a reload the blueprint looks at the history (12 hours, or up to 3 days back to the automation's last run): lights that started a run of this automation the moment they came on, or that were on in an empty room for 15 minutes longer than the Wait Time, were switched on by hand. The time Home Assistant was away does not count as an empty room. For the same reason a run for lights switched on by hand first saves Home Assistant's states (`homeassistant.save_persistent_states`), so they are recognized after a crash too. This needs the recorder; without the history the lights get the countdown as before. Lights dimmed by hand are recognized after a restart only by the empty room.
 
 ## Advanced Functionality
 
 The blueprint includes several advanced features:
 
-- **Mode: single** - One run owns the lights from turn-on to turn-off; it tracks motion, manual switch-off and relighting itself, so new triggers while it runs are ignored and the countdown is never reset by unrelated events
+- **One run at a time** - One run owns the lights from turn-on to turn-off; it tracks motion, manual switch-off and relighting itself, so new triggers while it runs are ignored and the countdown is never reset by unrelated events. Only lights switched on by hand end it (`mode: restart`) and start a run that waits until they are off
 - **Lights and Switches** can be entities, areas, devices, labels or floors; areas/devices/labels/floors contribute their non-hidden light entities, switches must be listed as entities
 - **Multiple Condition Checks** - Evaluates entity states, light level and blocking conditions
 - **Template Conditions** - Uses templating for flexible condition evaluation
